@@ -1,0 +1,56 @@
+version: '3'  # Compose file format version
+x-airflow-common:
+  &airflow-common  # YAML anchor for shared Airflow service config
+  image: apache/airflow:2.9.2  # Use the official Airflow image
+  environment:  # Configure Airflow via environment variables
+    - AIRFLOW__CORE__EXECUTOR=LocalExecutor  # Run tasks locally without Celery/Parallel workers
+    - AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=False  # Auto-activate new DAGs
+    - AIRFLOW__CORE__LOAD_EXAMPLES=False  # Do not load example DAGs
+    - AIRFLOW__API__AUTH_BACKENDS=airflow.api.auth.backend.basic_auth  # Enable Basic auth for the API
+    - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@postgres/airflow  # DB connection string
+    - _PIP_ADDITIONAL_REQUIREMENTS=pandas boto3  # Extra Python deps installed on container start
+  volumes:  # Mount local folders into the containers
+    - ./dags:/opt/airflow/dags  # DAGs directory
+    - ./logs:/opt/airflow/logs  # Logs for web UI and troubleshooting
+    - ./plugins:/opt/airflow/plugins  # Custom plugins
+    - ./scripts:/opt/airflow/scripts  # Helper scripts used by tasks
+    - ./data:/opt/airflow/data  # Input/output data files
+  user: "${AIRFLOW_UID:-50000}:0"  # Run as host user ID to avoid permission issues
+  depends_on:  # Ensure Postgres is healthy before Airflow services start
+    postgres:
+      condition: service_healthy
+
+services:  # Define all services to run together
+  postgres:
+    image: postgres:13  # Postgres database used by Airflow metadata
+    environment:  # Initialize DB credentials and database name
+      - POSTGRES_USER=airflow
+      - POSTGRES_PASSWORD=airflow
+      - POSTGRES_DB=airflow
+    volumes:
+      - postgres-db-volume:/var/lib/postgresql/data  # Persist DB data across restarts
+    healthcheck:  # Report healthy when ready to accept connections
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      retries: 5
+      start_period: 5s
+
+  airflow-init:
+    <<: *airflow-common  # Reuse shared Airflow config
+    command: bash -c "airflow db init && airflow users create --username admin --password admin --firstname admin --lastname user --role Admin --email admin@example.com"  # Initialize DB and create admin user
+
+  airflow-webserver:
+    <<: *airflow-common  # Reuse shared config
+    command: webserver  # Run the webserver process
+    ports:
+      - "8080:8080"  # Expose Airflow UI on host port 8080
+    restart: always  # Restart on failure
+
+  airflow-scheduler:
+    <<: *airflow-common  # Reuse shared config
+    command: scheduler  # Run the scheduler process
+    restart: always
+
+volumes:  # Declare named volumes
+  postgres-db-volume:  # Persistent storage for Postgres data
+
